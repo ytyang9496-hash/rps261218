@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>나의 걸음수와 방문장소</title>
+<style>
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    font-size: 18px;
+    line-height: 1.5;
+    word-break: keep-all;
+    color: #1f2328;
+    background: #f4f5f7;
+  }
+  main {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 16px 12px 32px;
+  }
+  header { padding: 8px 4px 16px; }
+  h1 { font-size: 26px; margin: 0; line-height: 1.3; }
+  .today { font-size: 20px; margin: 4px 0 0; color: #444; }
+
+  section {
+    background: #fff;
+    border-radius: 14px;
+    padding: 16px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.08);
+  }
+  h2 { font-size: 21px; margin: 0 0 12px; }
+  .hint { font-size: 16px; color: #555; margin: 0; }
+  .empty-box {
+    border: 2px dashed #ccc;
+    border-radius: 10px;
+    padding: 14px;
+    text-align: center;
+    color: #666;
+    font-size: 16px;
+  }
+
+  button, input {
+    font: inherit;
+    min-height: 48px;
+  }
+  button {
+    border: none;
+    border-radius: 10px;
+    padding: 10px 16px;
+    background: #2f6fde;
+    color: #fff;
+    cursor: pointer;
+  }
+  button.plain { background: #e7ebf2; color: #1f2328; }
+
+  /* 장소 관리 칸 (접었다 펴기) */
+  details { margin-top: 12px; }
+  summary {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: #eef1f5;
+    cursor: pointer;
+  }
+  details .empty-box { margin-top: 12px; }
+
+  /* 걸음 수, 메모 입력 */
+  label { display: block; font-weight: 600; margin: 0 0 6px; }
+  .field { margin-bottom: 14px; }
+  input[type="text"] {
+    width: 100%;
+    padding: 8px 12px;
+    border: 2px solid #b8c0cc;
+    border-radius: 10px;
+    background: #fff;
+  }
+  input[type="text"]:focus { outline: 3px solid #9cc0ff; border-color: #2f6fde; }
+  .save-btn { width: 100%; font-size: 20px; font-weight: 700; }
+
+  /* 최근 7일 요약 */
+  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }
+  .summary div { background: #f4f6f9; border-radius: 10px; padding: 10px; min-width: 0; }
+  .summary dt { font-size: 16px; color: #555; }
+  .summary dd { margin: 2px 0 0; font-size: 20px; font-weight: 700; }
+
+  /* 달력 */
+  .cal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .cal-head .month { font-size: 20px; font-weight: 700; text-align: center; flex: 1; }
+  .cal-head button { padding: 10px 12px; }
+  .weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    text-align: center;
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  .weekdays .sun { color: #c62828; }
+  .weekdays .sat { color: #1f5fbf; }
+  .legend { margin: 12px 0 0; padding: 0; list-style: none; font-size: 16px; }
+  .legend li { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+  .dot.green { background: #2e9d48; }
+  .dot.orange { background: #f08c1a; }
+
+  .notice { font-size: 16px; color: #555; padding: 0 4px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+
+  <!-- 1. 제목과 오늘 날짜 -->
+  <header>
+    <h1>나의 걸음수와 방문장소</h1>
+    <p class="today" id="today"></p>
+  </header>
+
+  <!-- 2. 장소 버튼 (자주 가는 곳) -->
+  <section aria-labelledby="places-title">
+    <h2 id="places-title">자주 가는 곳</h2>
+    <div class="empty-box">이곳에 장소 버튼이 생겨요</div>
+    <details>
+      <summary>장소 넣기 · 빼기 · 별표 정하기</summary>
+      <div class="empty-box">이곳에서 장소를 고쳐요</div>
+    </details>
+  </section>
+
+  <!-- 3. 걸음 수 입력칸 + 메모 / 4. 저장 버튼 -->
+  <section aria-labelledby="steps-title">
+    <h2 id="steps-title">오늘 걸음 수</h2>
+    <div class="field">
+      <label for="steps">걸음 수</label>
+      <input type="text" id="steps" inputmode="numeric" autocomplete="off" placeholder="예: 6230">
+    </div>
+    <div class="field">
+      <label for="memo">메모 (적지 않아도 돼요, 20자까지)</label>
+      <input type="text" id="memo" maxlength="20" autocomplete="off" placeholder="예: 공원 한 바퀴">
+    </div>
+    <button type="button" class="save-btn" id="save">저장</button>
+  </section>
+
+  <!-- 5. 최근 7일 요약 -->
+  <section aria-labelledby="week-title">
+    <h2 id="week-title">최근 7일</h2>
+    <dl class="summary">
+      <div><dt>합계</dt><dd>–</dd></div>
+      <div><dt>평균</dt><dd>–</dd></div>
+      <div><dt>6000보 이상인 날</dt><dd>–</dd></div>
+      <div><dt>다녀온 곳</dt><dd>–</dd></div>
+    </dl>
+  </section>
+
+  <!-- 6. 달력 -->
+  <section aria-labelledby="cal-title">
+    <h2 id="cal-title">달력</h2>
+    <div class="cal-head">
+      <button type="button" class="plain">지난달</button>
+      <div class="month" id="month"></div>
+      <button type="button" class="plain">다음 달</button>
+    </div>
+    <div class="weekdays">
+      <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
+    </div>
+    <div class="empty-box">이곳에 날짜가 생겨요</div>
+    <ul class="legend">
+      <li><span class="dot green"></span>초록 점: 6000보 이상 걸은 날</li>
+      <li><span class="dot orange"></span>주황 점: 별표 장소에 다녀온 날</li>
+    </ul>
+  </section>
+
+  <!-- 7. 고른 날의 기록 -->
+  <section aria-labelledby="day-title">
+    <h2 id="day-title">고른 날의 기록</h2>
+    <p class="hint">달력에서 날짜를 누르면 그날 기록이 여기에 보여요.</p>
+  </section>
+
+  <p class="notice">기록은 이 휴대폰 안에만 저장돼요. 휴대폰을 바꾸거나 인터넷 기록을 지우면 사라질 수 있어요.</p>
+</main>
+
+<script>
+  // 요일 이름 (일요일부터)
+  var DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+
+  // 기기의 현지 날짜로 오늘을 구한다 (세계 표준시로 바꾸지 않는다)
+  var now = new Date();
+  var month = now.getMonth() + 1;
+  var date = now.getDate();
+  var dayName = DAY_NAMES[now.getDay()];
+
+  document.getElementById('today').textContent =
+    month + '월 ' + date + '일 ' + dayName + '요일';
+  document.getElementById('month').textContent =
+    now.getFullYear() + '년 ' + month + '월';
+</script>
+</body>
+</html>
