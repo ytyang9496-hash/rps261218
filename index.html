@@ -68,7 +68,53 @@
     background: #eef1f5;
     cursor: pointer;
   }
-  details .empty-box { margin-top: 12px; }
+  .empty-places { font-size: 20px; font-weight: 700; color: #a35a00; margin: 12px 0 0; }
+
+  /* 장소 버튼: 한 줄에 2개 */
+  .place-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .place-grid:empty { display: none; }
+  .place-btn {
+    min-height: 72px;
+    font-size: 22px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .place-btn.star { background: #e27600; }
+  .visit-result {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 10px;
+    background: #f1f8f2;
+  }
+  .visit-result .message { margin: 0; }
+  .cancel-btn { margin-top: 10px; width: 100%; }
+
+  /* 장소 고치는 칸 */
+  .manage { padding-top: 12px; }
+  .add-row { display: flex; gap: 8px; }
+  .add-row input { flex: 1; min-width: 0; }
+  .add-row button { flex: none; }
+  .sub-title { font-weight: 700; margin: 16px 0 8px; }
+  .suggest { display: flex; flex-wrap: wrap; gap: 8px; }
+  .suggest button { flex: none; }
+  .manage-list { list-style: none; margin: 0; padding: 0; }
+  .manage-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    border-top: 1px solid #e3e6ea;
+  }
+  .manage-list .name { flex: 1 1 100px; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+  .manage-list button { padding: 8px 12px; flex: none; }
+  .manage-list button.danger { background: #c62828; color: #fff; }
 
   /* 걸음 수, 메모 입력 */
   label { display: block; font-weight: 600; margin: 0 0 6px; }
@@ -88,6 +134,7 @@
   .message.ok { color: #1e7a36; }
   .message.error { color: #c62828; }
   .message.ask { color: #a35a00; }
+  .manage .message { margin-top: 8px; }
 
   /* 최근 7일 요약 */
   .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }
@@ -136,10 +183,36 @@
   <!-- 2. 장소 버튼 (자주 가는 곳) -->
   <section aria-labelledby="places-title">
     <h2 id="places-title">자주 가는 곳</h2>
-    <div class="empty-box">이곳에 장소 버튼이 생겨요</div>
-    <details>
+    <p class="hint">장소에 도착하면 그 장소 버튼을 한 번 눌러 주세요.</p>
+    <p class="empty-places" id="no-places" hidden>자주 가는 곳을 넣어 주세요</p>
+    <div class="place-grid" id="place-grid"></div>
+
+    <!-- 누른 기록과 취소 버튼 -->
+    <div class="visit-result" id="visit-result" hidden>
+      <p class="message" id="visit-message" role="status" aria-live="polite"></p>
+      <button type="button" class="plain cancel-btn" id="visit-cancel" hidden>취소</button>
+    </div>
+
+    <details id="place-manage">
       <summary>장소 넣기 · 빼기 · 별표 정하기</summary>
-      <div class="empty-box">이곳에서 장소를 고쳐요</div>
+      <div class="manage">
+        <form id="place-form" novalidate>
+          <label for="place-name">새 장소 이름 (10자까지)</label>
+          <div class="add-row">
+            <input type="text" id="place-name" maxlength="10" autocomplete="off" placeholder="예: 복지관">
+            <button type="submit">넣기</button>
+          </div>
+        </form>
+        <p class="message" id="place-message" role="status" aria-live="polite"></p>
+
+        <div id="suggest-box">
+          <p class="sub-title">눌러서 바로 넣기</p>
+          <div class="suggest" id="suggest"></div>
+        </div>
+
+        <p class="sub-title" id="my-places-title">내 장소</p>
+        <ul class="manage-list" id="manage-list"></ul>
+      </div>
     </details>
   </section>
 
@@ -392,7 +465,226 @@
     if (!document.hidden) renderToday();
   });
 
+
+  // ===== 장소 버튼 (자주 가는 곳) =====
+  var SUGGESTED = ['병원', '약국', '시장', '마트', '경로당', '공원'];
+  var PLACE_MAX = 10;
+
+  var placeGrid = document.getElementById('place-grid');
+  var noPlacesEl = document.getElementById('no-places');
+  var manageEl = document.getElementById('place-manage');
+  var placeForm = document.getElementById('place-form');
+  var placeNameInput = document.getElementById('place-name');
+  var placeMsg = document.getElementById('place-message');
+  var suggestBox = document.getElementById('suggest-box');
+  var suggestEl = document.getElementById('suggest');
+  var manageList = document.getElementById('manage-list');
+  var myPlacesTitle = document.getElementById('my-places-title');
+  var visitResult = document.getElementById('visit-result');
+  var visitMsg = document.getElementById('visit-message');
+  var visitCancelBtn = document.getElementById('visit-cancel');
+
+  var lastVisitId = null;      // 방금 누른 기록 (취소할 수 있는 것)
+  var removeAsking = null;     // "정말 뺄까요?"로 바뀐 장소 이름
+  var idCount = 0;
+
+  // 장소 목록에서 쓸 수 있는 것만 골라 쓴다
+  function validPlaces() {
+    return data.places.filter(function (pl) {
+      return pl && typeof pl.name === 'string' && pl.name !== '';
+    });
+  }
+
+  function findPlace(name) {
+    var list = validPlaces();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === name) return list[i];
+    }
+    return null;
+  }
+
+  // 받침에 맞춰 "을/를"을 고른다 (예: 병원을, 마트를)
+  function eulReul(word) {
+    var c = word.charCodeAt(word.length - 1);
+    if (c >= 0xAC00 && c <= 0xD7A3) return word + (((c - 0xAC00) % 28) ? '을' : '를');
+    return word + '을(를)';
+  }
+
+  function makeButton(text, className, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    if (className) b.className = className;
+    b.textContent = text;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function renderPlaces() {
+    var list = validPlaces();
+
+    // 큰 장소 버튼
+    placeGrid.textContent = '';
+    list.forEach(function (pl) {
+      var label = pl.star ? '★ ' + pl.name : pl.name;
+      var btn = makeButton(label, 'place-btn' + (pl.star ? ' star' : ''), function () {
+        recordVisit(pl.name);
+      });
+      placeGrid.appendChild(btn);
+    });
+
+    // 장소가 하나도 없으면 안내하고 넣는 칸을 펼친다
+    noPlacesEl.hidden = list.length > 0;
+    if (list.length === 0) manageEl.open = true;
+
+    // 추천 장소 (아직 넣지 않은 것만)
+    suggestEl.textContent = '';
+    SUGGESTED.forEach(function (name) {
+      if (findPlace(name)) return;
+      suggestEl.appendChild(makeButton('+ ' + name, 'plain', function () {
+        addPlace(name);
+      }));
+    });
+    suggestBox.hidden = suggestEl.children.length === 0;
+
+    // 내 장소 목록 (별표, 빼기)
+    manageList.textContent = '';
+    myPlacesTitle.hidden = list.length === 0;
+    list.forEach(function (pl) {
+      var li = document.createElement('li');
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = pl.star ? '★ ' + pl.name : pl.name;
+      li.appendChild(name);
+
+      var starBtn = makeButton(pl.star ? '별표 풀기' : '별표 하기', 'plain', function () {
+        toggleStar(pl.name);
+      });
+      starBtn.setAttribute('aria-pressed', pl.star ? 'true' : 'false');
+      li.appendChild(starBtn);
+
+      var asking = removeAsking === pl.name;
+      li.appendChild(makeButton(asking ? '정말 뺄까요?' : '빼기', asking ? 'danger' : 'plain', function () {
+        removePlace(pl.name);
+      }));
+      manageList.appendChild(li);
+    });
+  }
+
+  // 바꾼 내용을 저장한다. 실패하면 원래대로 돌려 놓고 알린다.
+  function commit(backup, msgEl) {
+    if (saveData()) return true;
+    data = backup;
+    showMessage(msgEl, '저장하지 못했어요', 'error');
+    return false;
+  }
+
+  function copyData() {
+    return JSON.parse(JSON.stringify(data));
+  }
+
+  function addPlace(rawName) {
+    removeAsking = null;
+    var name = String(rawName).trim().replace(/\s+/g, ' ');
+    if (name === '') {
+      showMessage(placeMsg, '장소 이름을 적어 주세요', 'error');
+      renderPlaces();
+      return;
+    }
+    if (name.length > PLACE_MAX) {
+      showMessage(placeMsg, '장소 이름은 10자까지 적어 주세요', 'error');
+      renderPlaces();
+      return;
+    }
+    if (findPlace(name)) {
+      showMessage(placeMsg, '이미 있는 장소예요', 'error');
+      renderPlaces();
+      return;
+    }
+    var backup = copyData();
+    data.places.push({ name: name, star: false });
+    if (commit(backup, placeMsg)) {
+      placeNameInput.value = '';
+      showMessage(placeMsg, eulReul(name) + ' 넣었어요', 'ok');
+    }
+    renderPlaces();
+  }
+
+  function toggleStar(name) {
+    removeAsking = null;
+    var backup = copyData();
+    var pl = findPlace(name);
+    if (!pl) return;
+    pl.star = !pl.star;
+    if (commit(backup, placeMsg)) {
+      showMessage(placeMsg, pl.star ? name + '에 별표를 했어요' : name + '의 별표를 풀었어요', 'ok');
+    }
+    renderPlaces();
+  }
+
+  // 처음 누르면 "정말 뺄까요?"로 바뀌고, 한 번 더 누르면 뺀다
+  function removePlace(name) {
+    if (removeAsking !== name) {
+      removeAsking = name;
+      showMessage(placeMsg, '', '');
+      renderPlaces();
+      return;
+    }
+    removeAsking = null;
+    var backup = copyData();
+    data.places = data.places.filter(function (pl) { return !(pl && pl.name === name); });
+    if (commit(backup, placeMsg)) {
+      showMessage(placeMsg, eulReul(name) + ' 뺐어요. 지난 기록은 그대로 남아 있어요.', 'ok');
+    }
+    renderPlaces();
+  }
+
+  // 장소 버튼을 한 번 누르면 누른 날짜와 시각으로 기록한다
+  function recordVisit(name) {
+    var now = new Date();
+    var time = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+    idCount += 1;
+    var visit = {
+      id: 'v' + now.getTime() + (idCount > 1 ? '-' + idCount : ''),
+      date: dateKey(now),
+      time: time,
+      place: name
+    };
+    var backup = copyData();
+    data.visits.push(visit);
+    renderToday();
+    visitResult.hidden = false;
+    if (commit(backup, visitMsg)) {
+      lastVisitId = visit.id;
+      showMessage(visitMsg, time + ' ' + name + '에 다녀온 것을 기록했어요', 'ok');
+      visitCancelBtn.hidden = false;
+    } else {
+      lastVisitId = null;
+      visitCancelBtn.hidden = true;
+    }
+  }
+
+  // 방금 누른 기록을 지운다
+  visitCancelBtn.addEventListener('click', function () {
+    if (!lastVisitId) return;
+    var id = lastVisitId;
+    var target = null;
+    data.visits.forEach(function (v) { if (v && v.id === id) target = v; });
+    var backup = copyData();
+    data.visits = data.visits.filter(function (v) { return !(v && v.id === id); });
+    if (commit(backup, visitMsg)) {
+      lastVisitId = null;
+      visitCancelBtn.hidden = true;
+      showMessage(visitMsg, (target ? target.place + ' ' : '') + '기록을 취소했어요', 'ok');
+    }
+  });
+
+  placeForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    addPlace(placeNameInput.value);
+  });
+
   renderToday();
+  renderPlaces();
 </script>
 </body>
 </html>
