@@ -137,10 +137,22 @@
   .manage .message { margin-top: 8px; }
 
   /* 최근 7일 요약 */
-  .summary { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }
-  .summary div { background: #f4f6f9; border-radius: 10px; padding: 10px; min-width: 0; }
-  .summary dt { font-size: 16px; color: #555; }
-  .summary dd { margin: 2px 0 0; font-size: 20px; font-weight: 700; }
+  .summary { display: grid; gap: 8px; margin: 0; }
+  .summary div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    background: #f4f6f9;
+    border-radius: 10px;
+    padding: 10px 14px;
+    min-width: 0;
+  }
+  .summary dt { font-size: 18px; color: #444; }
+  .summary dd { margin: 0; font-size: 22px; font-weight: 700; white-space: nowrap; }
+  .week-range { margin-bottom: 10px; }
+  .week-note { margin-top: 10px; }
+  .week-note:empty { display: none; }
 
   /* 달력 */
   .cal-head {
@@ -237,12 +249,14 @@
   <!-- 5. 최근 7일 요약 -->
   <section aria-labelledby="week-title">
     <h2 id="week-title">최근 7일</h2>
+    <p class="hint week-range" id="week-range"></p>
     <dl class="summary">
-      <div><dt>합계</dt><dd>–</dd></div>
-      <div><dt>평균</dt><dd>–</dd></div>
-      <div><dt>6000보 이상인 날</dt><dd>–</dd></div>
-      <div><dt>다녀온 곳</dt><dd>–</dd></div>
+      <div><dt>합계</dt><dd id="week-sum">–</dd></div>
+      <div><dt>평균</dt><dd id="week-avg">–</dd></div>
+      <div><dt>6000보 이상인 날</dt><dd id="week-good">–</dd></div>
+      <div><dt>다녀온 곳</dt><dd id="week-visits">–</dd></div>
     </dl>
+    <p class="hint week-note" id="week-note"></p>
   </section>
 
   <!-- 6. 달력 -->
@@ -377,6 +391,56 @@
       memoInput.value = (day && typeof day.memo === 'string') ? day.memo : '';
       pendingBig = null;
     }
+    renderSummary();
+  }
+
+  // ===== 최근 7일 요약 =====
+  var GOOD_STEPS = 6000; // 이 숫자 "이상"이면 잘 걸은 날
+  var weekRangeEl = document.getElementById('week-range');
+  var weekSumEl = document.getElementById('week-sum');
+  var weekAvgEl = document.getElementById('week-avg');
+  var weekGoodEl = document.getElementById('week-good');
+  var weekVisitsEl = document.getElementById('week-visits');
+  var weekNoteEl = document.getElementById('week-note');
+
+  // 오늘을 포함해 지난 7일의 날짜 (오래된 날부터)
+  function lastSevenDays() {
+    var now = new Date();
+    var list = [];
+    for (var i = 6; i >= 0; i--) {
+      list.push(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i));
+    }
+    return list;
+  }
+
+  function renderSummary() {
+    var days = lastSevenDays();
+    var keys = days.map(dateKey);
+    var first = days[0], last = days[6];
+    weekRangeEl.textContent =
+      (first.getMonth() + 1) + '월 ' + first.getDate() + '일 ~ ' +
+      (last.getMonth() + 1) + '월 ' + last.getDate() + '일';
+
+    var sum = 0, count = 0, good = 0;
+    keys.forEach(function (key) {
+      var day = getDay(key);
+      if (!hasSteps(day)) return; // 안 적은 날은 빼고 센다
+      sum += day.steps;
+      count += 1;
+      if (day.steps >= GOOD_STEPS) good += 1;
+    });
+
+    var visits = data.visits.filter(function (v) {
+      return v && keys.indexOf(v.date) !== -1;
+    }).length;
+
+    weekSumEl.textContent = count ? withComma(sum) + '보' : '–';
+    weekAvgEl.textContent = count ? withComma(Math.round(sum / count)) + '보' : '–';
+    weekGoodEl.textContent = good + '일';
+    weekVisitsEl.textContent = visits + '번';
+    weekNoteEl.textContent = count
+      ? '걸음 수를 적은 날: 7일 중 ' + count + '일 (평균은 적은 날로만 계산해요)'
+      : '';
   }
 
   // ===== 걸음 수 저장 =====
@@ -488,11 +552,20 @@
   var removeAsking = null;     // "정말 뺄까요?"로 바뀐 장소 이름
   var idCount = 0;
 
-  // 장소 목록에서 쓸 수 있는 것만 골라 쓴다
+  // 장소 목록에서 쓸 수 있는 것만 골라 쓴다.
+  // "빼기"로 뺀 장소는 지우지 않고 숨겨 둔다 (지난 날짜의 주황 점을 남기려고).
   function validPlaces() {
     return data.places.filter(function (pl) {
-      return pl && typeof pl.name === 'string' && pl.name !== '';
+      return pl && typeof pl.name === 'string' && pl.name !== '' && !pl.hidden;
     });
+  }
+
+  function findHiddenPlace(name) {
+    for (var i = 0; i < data.places.length; i++) {
+      var pl = data.places[i];
+      if (pl && pl.name === name && pl.hidden) return pl;
+    }
+    return null;
   }
 
   function findPlace(name) {
@@ -601,7 +674,15 @@
       return;
     }
     var backup = copyData();
-    data.places.push({ name: name, star: false });
+    var hiddenPlace = findHiddenPlace(name);
+    if (hiddenPlace) {
+      // 전에 뺐던 장소면 다시 보이게 한다 (별표도 그대로)
+      delete hiddenPlace.hidden;
+      data.places.splice(data.places.indexOf(hiddenPlace), 1);
+      data.places.push(hiddenPlace);
+    } else {
+      data.places.push({ name: name, star: false });
+    }
     if (commit(backup, placeMsg)) {
       placeNameInput.value = '';
       showMessage(placeMsg, eulReul(name) + ' 넣었어요', 'ok');
@@ -631,7 +712,8 @@
     }
     removeAsking = null;
     var backup = copyData();
-    data.places = data.places.filter(function (pl) { return !(pl && pl.name === name); });
+    var target = findPlace(name);
+    if (target) target.hidden = true;
     if (commit(backup, placeMsg)) {
       showMessage(placeMsg, eulReul(name) + ' 뺐어요. 지난 기록은 그대로 남아 있어요.', 'ok');
     }
@@ -661,6 +743,7 @@
       lastVisitId = null;
       visitCancelBtn.hidden = true;
     }
+    renderSummary();
   }
 
   // 방금 누른 기록을 지운다
@@ -676,6 +759,7 @@
       visitCancelBtn.hidden = true;
       showMessage(visitMsg, (target ? target.place + ' ' : '') + '기록을 취소했어요', 'ok');
     }
+    renderSummary();
   });
 
   placeForm.addEventListener('submit', function (e) {
