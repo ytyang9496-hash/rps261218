@@ -174,6 +174,42 @@
   }
   .weekdays .sun { color: #c62828; }
   .weekdays .sat { color: #1f5fbf; }
+  .cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .cal-day {
+    min-height: 58px;
+    padding: 4px 0 6px;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background: #f4f6f9;
+    color: #1f2328;
+    font-size: 18px;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    min-width: 0;
+  }
+  .cal-day.sun { color: #c62828; }
+  .cal-day.sat { color: #1f5fbf; }
+  .cal-day.today { border-color: #1f2328; }
+  .cal-day.picked { background: #2f6fde; color: #fff; }
+  .cal-blank { min-height: 58px; }
+  .cal-dots { display: flex; gap: 3px; height: 12px; }
+  .cal-dots .dot { width: 11px; height: 11px; }
+  .cal-day.picked .dot { box-shadow: 0 0 0 2px #fff; }
+  .today-btn { width: 100%; margin-top: 10px; }
+  .legend-today {
+    width: 18px; height: 18px; flex: none;
+    border: 2px solid #1f2328; border-radius: 4px;
+  }
+  .picked-date { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
+  .picked-date:empty { display: none; }
   .legend { margin: 12px 0 0; padding: 0; list-style: none; font-size: 16px; }
   .legend li { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
@@ -263,23 +299,26 @@
   <section aria-labelledby="cal-title">
     <h2 id="cal-title">달력</h2>
     <div class="cal-head">
-      <button type="button" class="plain">지난달</button>
-      <div class="month" id="month"></div>
-      <button type="button" class="plain">다음 달</button>
+      <button type="button" class="plain" id="prev-month">지난달</button>
+      <div class="month" id="month" aria-live="polite"></div>
+      <button type="button" class="plain" id="next-month">다음 달</button>
     </div>
     <div class="weekdays">
       <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
     </div>
-    <div class="empty-box">이곳에 날짜가 생겨요</div>
+    <div class="cal-grid" id="cal-grid"></div>
+    <button type="button" class="plain today-btn" id="this-month" hidden>오늘이 있는 달로 가기</button>
     <ul class="legend">
       <li><span class="dot green"></span>초록 점: 6000보 이상 걸은 날</li>
       <li><span class="dot orange"></span>주황 점: 별표 장소에 다녀온 날</li>
+      <li><span class="legend-today"></span>네모 테두리: 오늘</li>
     </ul>
   </section>
 
   <!-- 7. 고른 날의 기록 -->
   <section aria-labelledby="day-title">
     <h2 id="day-title">고른 날의 기록</h2>
+    <p class="picked-date" id="picked-date"></p>
     <p class="hint">달력에서 날짜를 누르면 그날 기록이 여기에 보여요.</p>
   </section>
 
@@ -351,7 +390,6 @@
 
   // ===== 화면 요소 =====
   var todayEl = document.getElementById('today');
-  var monthEl = document.getElementById('month');
   var stepsForm = document.getElementById('steps-form');
   var stepsInput = document.getElementById('steps');
   var memoInput = document.getElementById('memo');
@@ -379,7 +417,6 @@
     var now = new Date();
     var key = dateKey(now);
     todayEl.textContent = dateLabel(now);
-    monthEl.textContent = now.getFullYear() + '년 ' + (now.getMonth() + 1) + '월';
 
     var day = getDay(key);
     currentStepsEl.textContent = hasSteps(day) ? withComma(day.steps) + '보' : '안 적음';
@@ -441,6 +478,7 @@
     weekNoteEl.textContent = count
       ? '걸음 수를 적은 날: 7일 중 ' + count + '일 (평균은 적은 날로만 계산해요)'
       : '';
+    renderCalendar();
   }
 
   // ===== 걸음 수 저장 =====
@@ -594,6 +632,7 @@
 
   function renderPlaces() {
     var list = validPlaces();
+    renderCalendar();
 
     // 큰 장소 버튼
     placeGrid.textContent = '';
@@ -765,6 +804,131 @@
   placeForm.addEventListener('submit', function (e) {
     e.preventDefault();
     addPlace(placeNameInput.value);
+  });
+
+
+  // ===== 달력 =====
+  var calGrid = document.getElementById('cal-grid');
+  var monthEl = document.getElementById('month');
+  var prevMonthBtn = document.getElementById('prev-month');
+  var nextMonthBtn = document.getElementById('next-month');
+  var thisMonthBtn = document.getElementById('this-month');
+  var pickedDateEl = document.getElementById('picked-date');
+
+  var calStart = new Date();
+  var viewYear = calStart.getFullYear();
+  var viewMonth = calStart.getMonth(); // 0이 1월
+  var pickedKey = dateKey(calStart);   // 고른 날 (처음엔 오늘)
+
+  // "2026-12-18" -> 날짜
+  function keyToDate(key) {
+    var parts = key.split('-');
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  }
+
+  // 별표 장소 이름들 (뺀 장소도 포함해서 지난 주황 점을 남긴다)
+  function starNames() {
+    var names = {};
+    data.places.forEach(function (pl) {
+      if (pl && pl.star && typeof pl.name === 'string') names[pl.name] = true;
+    });
+    return names;
+  }
+
+  // 날짜마다 초록 점, 주황 점이 있는지 찾는다
+  function dotsByDate() {
+    var marks = {};
+    Object.keys(data.days).forEach(function (key) {
+      var day = getDay(key);
+      if (hasSteps(day) && day.steps >= GOOD_STEPS) {
+        marks[key] = marks[key] || {};
+        marks[key].green = true;
+      }
+    });
+    var stars = starNames();
+    data.visits.forEach(function (v) {
+      if (v && typeof v.date === 'string' && stars[v.place] === true) {
+        marks[v.date] = marks[v.date] || {};
+        marks[v.date].orange = true;
+      }
+    });
+    return marks;
+  }
+
+  function renderCalendar() {
+    var todayKey = dateKey(new Date());
+    var marks = dotsByDate();
+    monthEl.textContent = viewYear + '년 ' + (viewMonth + 1) + '월';
+
+    var firstDay = new Date(viewYear, viewMonth, 1).getDay();      // 1일의 요일
+    var lastDate = new Date(viewYear, viewMonth + 1, 0).getDate(); // 그달의 마지막 날
+
+    calGrid.textContent = '';
+    for (var b = 0; b < firstDay; b++) {
+      var blank = document.createElement('div');
+      blank.className = 'cal-blank';
+      calGrid.appendChild(blank);
+    }
+
+    for (var d = 1; d <= lastDate; d++) {
+      var date = new Date(viewYear, viewMonth, d);
+      var key = dateKey(date);
+      var mark = marks[key] || {};
+      var week = date.getDay();
+
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cal-day' +
+        (week === 0 ? ' sun' : '') + (week === 6 ? ' sat' : '') +
+        (key === todayKey ? ' today' : '') + (key === pickedKey ? ' picked' : '');
+      btn.dataset.date = key;
+
+      var num = document.createElement('span');
+      num.textContent = d;
+      btn.appendChild(num);
+
+      var dots = document.createElement('span');
+      dots.className = 'cal-dots';
+      if (mark.green) { var g = document.createElement('span'); g.className = 'dot green'; dots.appendChild(g); }
+      if (mark.orange) { var o = document.createElement('span'); o.className = 'dot orange'; dots.appendChild(o); }
+      btn.appendChild(dots);
+
+      // 화면 읽어 주는 기능을 위한 설명
+      var say = (viewMonth + 1) + '월 ' + d + '일 ' + DAY_NAMES[week] + '요일';
+      if (key === todayKey) say += ', 오늘';
+      if (mark.green) say += ', 6000보 이상';
+      if (mark.orange) say += ', 별표 장소';
+      btn.setAttribute('aria-label', say);
+      if (key === pickedKey) btn.setAttribute('aria-pressed', 'true');
+
+      btn.addEventListener('click', onPickDay);
+      calGrid.appendChild(btn);
+    }
+
+    var now = new Date();
+    thisMonthBtn.hidden = (viewYear === now.getFullYear() && viewMonth === now.getMonth());
+    pickedDateEl.textContent = dateLabel(keyToDate(pickedKey));
+  }
+
+  function onPickDay(e) {
+    pickedKey = e.currentTarget.dataset.date;
+    renderCalendar();
+  }
+
+  function moveMonth(step) {
+    var d = new Date(viewYear, viewMonth + step, 1);
+    viewYear = d.getFullYear();
+    viewMonth = d.getMonth();
+    renderCalendar();
+  }
+
+  prevMonthBtn.addEventListener('click', function () { moveMonth(-1); });
+  nextMonthBtn.addEventListener('click', function () { moveMonth(1); });
+  thisMonthBtn.addEventListener('click', function () {
+    var now = new Date();
+    viewYear = now.getFullYear();
+    viewMonth = now.getMonth();
+    renderCalendar();
   });
 
   renderToday();
