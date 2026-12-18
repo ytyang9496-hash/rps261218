@@ -210,6 +210,25 @@
   }
   .picked-date { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
   .picked-date:empty { display: none; }
+  .picked-date { margin-top: 10px; }
+  .day-info { margin: 0 0 10px; display: grid; gap: 6px; }
+  .day-info div { display: flex; gap: 12px; align-items: baseline; }
+  .day-info dt { flex: none; width: 70px; color: #444; }
+  .day-info dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
+  .wide { width: 100%; }
+  button.danger { background: #c62828; color: #fff; }
+  select, input[type="time"] {
+    font: inherit;
+    min-height: 48px;
+    width: 100%;
+    padding: 8px 12px;
+    border: 2px solid #b8c0cc;
+    border-radius: 10px;
+    background: #fff;
+    color: #1f2328;
+  }
+  #day-edit { margin-top: 16px; }
+  #day-future { margin-top: 12px; }
   .legend { margin: 12px 0 0; padding: 0; list-style: none; font-size: 16px; }
   .legend li { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
@@ -318,8 +337,55 @@
   <!-- 7. 고른 날의 기록 -->
   <section aria-labelledby="day-title">
     <h2 id="day-title">고른 날의 기록</h2>
-    <p class="picked-date" id="picked-date"></p>
     <p class="hint">달력에서 날짜를 누르면 그날 기록이 여기에 보여요.</p>
+    <p class="picked-date" id="picked-date"></p>
+
+    <dl class="day-info">
+      <div><dt>걸음 수</dt><dd id="day-steps">안 적음</dd></div>
+      <div><dt>메모</dt><dd id="day-memo">없음</dd></div>
+    </dl>
+    <button type="button" class="plain wide" id="day-steps-delete" hidden>걸음 수와 메모 지우기</button>
+
+    <p class="sub-title">다녀온 곳</p>
+    <p class="hint" id="day-visits-empty">다녀온 곳이 없어요</p>
+    <ul class="manage-list day-visits" id="day-visits"></ul>
+    <p class="message" id="day-message" role="status" aria-live="polite"></p>
+
+    <p class="hint" id="day-future" hidden>아직 오지 않은 날이에요. 그날이 되면 적을 수 있어요.</p>
+    <details id="day-edit">
+      <summary>이날 기록 넣기 · 고치기</summary>
+      <div class="manage">
+        <form id="day-steps-form" novalidate>
+          <div class="field">
+            <label for="day-steps-input">걸음 수</label>
+            <input type="text" id="day-steps-input" inputmode="numeric" autocomplete="off" placeholder="예: 6230">
+          </div>
+          <div class="field">
+            <label for="day-memo-input">메모 (적지 않아도 돼요, 20자까지)</label>
+            <input type="text" id="day-memo-input" maxlength="20" autocomplete="off">
+          </div>
+          <button type="submit" class="wide">걸음 수 저장</button>
+          <p class="message" id="day-steps-message" role="status" aria-live="polite"></p>
+        </form>
+
+        <form id="day-visit-form" novalidate>
+          <p class="sub-title">다녀온 곳 넣기</p>
+          <p class="hint" id="day-no-place" hidden>먼저 위의 "자주 가는 곳"에서 장소를 넣어 주세요.</p>
+          <div id="day-visit-fields">
+            <div class="field">
+              <label for="day-place">장소</label>
+              <select id="day-place"></select>
+            </div>
+            <div class="field">
+              <label for="day-time">간 시간</label>
+              <input type="time" id="day-time">
+            </div>
+            <button type="submit" class="wide">다녀온 곳 넣기</button>
+          </div>
+          <p class="message" id="day-visit-message" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+    </details>
   </section>
 
   <p class="notice">기록은 이 휴대폰 안에만 저장돼요. 휴대폰을 바꾸거나 인터넷 기록을 지우면 사라질 수 있어요.</p>
@@ -499,29 +565,28 @@
     return { value: n };
   }
 
-  function saveSteps() {
-    // 누른 시각의 날짜로 저장한다 (밤 12시가 지나면 새 날짜)
-    renderToday();
-    var key = dateKey(new Date());
-
-    var result = readSteps(stepsInput.value);
+  // 어느 날짜든 걸음 수와 메모를 저장한다.
+  // src: 어느 칸에서 눌렀는지 ("top" 오늘 칸, "day" 고른 날 칸)
+  function saveStepsFor(key, sInput, mInput, msgEl, src) {
+    var result = readSteps(sInput.value);
     if (result.error) {
       pendingBig = null;
-      showMessage(stepsMsg, result.error, 'error');
-      stepsInput.focus();
+      showMessage(msgEl, result.error, 'error');
+      sInput.focus();
       return;
     }
     var steps = result.value;
 
     // 10만 보를 넘으면 한 번 묻고, 같은 숫자로 한 번 더 누르면 저장한다
-    if (steps > BIG_STEPS && !(pendingBig && pendingBig.steps === steps && pendingBig.key === key)) {
-      pendingBig = { steps: steps, key: key };
-      showMessage(stepsMsg, withComma(steps) + '보가 맞나요? 맞으면 저장을 한 번 더 눌러 주세요.', 'ask');
+    if (steps > BIG_STEPS && !(pendingBig && pendingBig.steps === steps &&
+        pendingBig.key === key && pendingBig.src === src)) {
+      pendingBig = { steps: steps, key: key, src: src };
+      showMessage(msgEl, withComma(steps) + '보가 맞나요? 맞으면 저장을 한 번 더 눌러 주세요.', 'ask');
       return;
     }
     pendingBig = null;
 
-    var memo = memoInput.value.trim().slice(0, 20);
+    var memo = mInput.value.trim().slice(0, 20);
     var oldDay = getDay(key);
     var oldSteps = hasSteps(oldDay) ? oldDay.steps : null;
     var oldDayCopy = oldDay ? JSON.parse(JSON.stringify(oldDay)) : null;
@@ -534,24 +599,40 @@
     if (!saveData()) {
       // 저장에 실패하면 화면 속 기록도 원래대로 돌려 놓는다
       if (oldDayCopy) data.days[key] = oldDayCopy; else delete data.days[key];
-      showMessage(stepsMsg, '저장하지 못했어요', 'error');
+      showMessage(msgEl, '저장하지 못했어요', 'error');
       return;
     }
 
-    stepsInput.value = String(steps);
-    memoInput.value = memo;
+    syncStepInputs(key);
     renderToday();
 
     if (oldSteps !== null && oldSteps !== steps) {
-      showMessage(stepsMsg, withComma(oldSteps) + '보를 ' + withComma(steps) + '보로 바꿨어요', 'ok');
+      showMessage(msgEl, withComma(oldSteps) + '보를 ' + withComma(steps) + '보로 바꿨어요', 'ok');
     } else {
-      showMessage(stepsMsg, withComma(steps) + '보를 저장했어요', 'ok');
+      showMessage(msgEl, withComma(steps) + '보를 저장했어요', 'ok');
+    }
+  }
+
+  // 그 날짜의 걸음 수와 메모를 보여 주는 입력칸들을 저장된 값으로 맞춘다
+  function syncStepInputs(key) {
+    var day = getDay(key);
+    var stepsText = hasSteps(day) ? String(day.steps) : '';
+    var memoText = (day && typeof day.memo === 'string') ? day.memo : '';
+    if (key === dateKey(new Date())) {
+      stepsInput.value = stepsText;
+      memoInput.value = memoText;
+    }
+    if (typeof pickedKey !== 'undefined' && key === pickedKey) {
+      dayStepsInput.value = stepsText;
+      dayMemoInput.value = memoText;
     }
   }
 
   stepsForm.addEventListener('submit', function (e) {
     e.preventDefault();
-    saveSteps();
+    // 누른 시각의 날짜로 저장한다 (밤 12시가 지나면 새 날짜)
+    renderToday();
+    saveStepsFor(dateKey(new Date()), stepsInput, memoInput, stepsMsg, 'top');
   });
 
   // 숫자를 고치면 "맞나요?" 물음은 없던 일로 한다
@@ -908,10 +989,12 @@
     var now = new Date();
     thisMonthBtn.hidden = (viewYear === now.getFullYear() && viewMonth === now.getMonth());
     pickedDateEl.textContent = dateLabel(keyToDate(pickedKey));
+    renderPickedDay();
   }
 
   function onPickDay(e) {
     pickedKey = e.currentTarget.dataset.date;
+    onPickChanged();
     renderCalendar();
   }
 
@@ -931,8 +1014,187 @@
     renderCalendar();
   });
 
+
+  // ===== 고른 날의 기록 =====
+  var dayStepsEl = document.getElementById('day-steps');
+  var dayMemoEl = document.getElementById('day-memo');
+  var dayVisitsEl = document.getElementById('day-visits');
+  var dayVisitsEmptyEl = document.getElementById('day-visits-empty');
+  var dayDeleteStepsBtn = document.getElementById('day-steps-delete');
+  var dayMsg = document.getElementById('day-message');
+  var dayEditEl = document.getElementById('day-edit');
+  var dayFutureEl = document.getElementById('day-future');
+  var dayStepsForm = document.getElementById('day-steps-form');
+  var dayStepsInput = document.getElementById('day-steps-input');
+  var dayMemoInput = document.getElementById('day-memo-input');
+  var dayStepsMsg = document.getElementById('day-steps-message');
+  var dayVisitForm = document.getElementById('day-visit-form');
+  var dayPlaceSelect = document.getElementById('day-place');
+  var dayTimeInput = document.getElementById('day-time');
+  var dayVisitMsg = document.getElementById('day-visit-message');
+  var dayVisitFields = document.getElementById('day-visit-fields');
+  var dayNoPlaceEl = document.getElementById('day-no-place');
+
+  var deleteAsking = null; // "정말 지울까요?"로 바뀐 것 ("visit:아이디" 또는 "steps")
+
+  function visitsOn(key) {
+    return data.visits.filter(function (v) {
+      return v && v.date === key;
+    }).sort(function (a, b) {
+      var ta = String(a.time || ''), tb = String(b.time || '');
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return String(a.id) < String(b.id) ? -1 : 1;
+    });
+  }
+
+  // 그날 기록(걸음 수, 메모, 다녀온 곳)을 보여 준다
+  function renderPickedDay() {
+    var key = pickedKey;
+    var day = getDay(key);
+    var stars = starNames();
+
+    dayStepsEl.textContent = hasSteps(day) ? withComma(day.steps) + '보' : '안 적음';
+    dayMemoEl.textContent = (day && day.memo) ? day.memo : '없음';
+
+    var hasDayRecord = !!day && (hasSteps(day) || !!day.memo);
+    dayDeleteStepsBtn.hidden = !hasDayRecord;
+    var askingSteps = deleteAsking === 'steps';
+    dayDeleteStepsBtn.textContent = askingSteps ? '정말 지울까요?' : '걸음 수와 메모 지우기';
+    dayDeleteStepsBtn.className = askingSteps ? 'danger wide' : 'plain wide';
+
+    var list = visitsOn(key);
+    dayVisitsEl.textContent = '';
+    dayVisitsEmptyEl.hidden = list.length > 0;
+    list.forEach(function (v) {
+      var li = document.createElement('li');
+      var text = document.createElement('span');
+      text.className = 'name';
+      text.textContent = (v.time || '') + ' ' + (stars[v.place] ? '★ ' : '') + v.place;
+      li.appendChild(text);
+
+      var asking = deleteAsking === 'visit:' + v.id;
+      li.appendChild(makeButton(asking ? '정말 지울까요?' : '지우기', asking ? 'danger' : 'plain', function () {
+        deleteVisit(v.id);
+      }));
+      dayVisitsEl.appendChild(li);
+    });
+
+    // 아직 오지 않은 날에는 넣지 않는다
+    var future = key > dateKey(new Date());
+    dayEditEl.hidden = future;
+    dayFutureEl.hidden = !future;
+
+    // 장소 고르는 칸 (지금 있는 장소들)
+    var places = validPlaces();
+    var chosen = dayPlaceSelect.value;
+    dayPlaceSelect.textContent = '';
+    places.forEach(function (pl) {
+      var opt = document.createElement('option');
+      opt.value = pl.name;
+      opt.textContent = pl.star ? '★ ' + pl.name : pl.name;
+      dayPlaceSelect.appendChild(opt);
+    });
+    if (chosen && findPlace(chosen)) dayPlaceSelect.value = chosen;
+    dayVisitFields.hidden = places.length === 0;
+    dayNoPlaceEl.hidden = places.length > 0;
+  }
+
+  // 날짜를 새로 고르면 입력칸과 안내를 그날 것으로 바꾼다
+  function onPickChanged() {
+    deleteAsking = null;
+    pendingBig = null;
+    showMessage(dayMsg, '', '');
+    showMessage(dayStepsMsg, '', '');
+    showMessage(dayVisitMsg, '', '');
+    dayTimeInput.value = '';
+    syncStepInputs(pickedKey);
+  }
+
+  function deleteVisit(id) {
+    if (deleteAsking !== 'visit:' + id) {
+      deleteAsking = 'visit:' + id;
+      showMessage(dayMsg, '', '');
+      renderPickedDay();
+      return;
+    }
+    deleteAsking = null;
+    var target = null;
+    data.visits.forEach(function (v) { if (v && v.id === id) target = v; });
+    var backup = copyData();
+    data.visits = data.visits.filter(function (v) { return !(v && v.id === id); });
+    if (commit(backup, dayMsg)) {
+      if (lastVisitId === id) {
+        lastVisitId = null;
+        visitCancelBtn.hidden = true;
+        visitResult.hidden = true;
+      }
+      showMessage(dayMsg, (target ? target.time + ' ' + target.place + ' ' : '') + '기록을 지웠어요', 'ok');
+    }
+    renderSummary();
+  }
+
+  dayDeleteStepsBtn.addEventListener('click', function () {
+    if (deleteAsking !== 'steps') {
+      deleteAsking = 'steps';
+      showMessage(dayMsg, '', '');
+      renderPickedDay();
+      return;
+    }
+    deleteAsking = null;
+    var key = pickedKey;
+    var backup = copyData();
+    delete data.days[key];
+    if (commit(backup, dayMsg)) {
+      syncStepInputs(key);
+      showMessage(dayMsg, '걸음 수와 메모를 지웠어요', 'ok');
+    }
+    renderToday();
+  });
+
+  dayStepsForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    deleteAsking = null;
+    showMessage(dayMsg, '', '');
+    saveStepsFor(pickedKey, dayStepsInput, dayMemoInput, dayStepsMsg, 'day');
+  });
+
+  dayStepsInput.addEventListener('input', function () {
+    if (pendingBig) {
+      pendingBig = null;
+      showMessage(dayStepsMsg, '', '');
+    }
+  });
+
+  // 고른 날에 장소를 넣는다 (시간은 직접 고른다)
+  dayVisitForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    deleteAsking = null;
+    showMessage(dayMsg, '', '');
+    var place = dayPlaceSelect.value;
+    var time = dayTimeInput.value;
+    if (!place || !findPlace(place)) {
+      showMessage(dayVisitMsg, '장소를 골라 주세요', 'error');
+      return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(time)) {
+      showMessage(dayVisitMsg, '시간을 골라 주세요', 'error');
+      dayTimeInput.focus();
+      return;
+    }
+    idCount += 1;
+    var visit = { id: 'v' + Date.now() + '-' + idCount, date: pickedKey, time: time, place: place };
+    var backup = copyData();
+    data.visits.push(visit);
+    if (commit(backup, dayVisitMsg)) {
+      dayTimeInput.value = '';
+      showMessage(dayVisitMsg, time + ' ' + place + ' 기록을 넣었어요', 'ok');
+    }
+    renderSummary();
+  });
+
   renderToday();
   renderPlaces();
+  syncStepInputs(pickedKey);
 </script>
 </body>
 </html>
